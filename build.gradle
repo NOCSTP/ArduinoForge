@@ -1,0 +1,163 @@
+// ===================================================================================
+// ВЛАСТИВОСТІ ПРОЄКТУ (ЗАМІСТЬ gradle.properties)
+// Якщо ви використовуєте файл gradle.properties, можете видалити цей блок 'ext', 
+// але переконайтеся, що всі змінні там визначені.
+// Цей блок виправляє помилку "Cannot query the value of this provider"
+
+plugins {
+    id 'eclipse'
+    id 'idea'
+    id 'maven-publish'
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+    // Плагін Shadow для включення jSerialComm у фінальний JAR
+    id 'com.github.johnrengelman.shadow' version '7.1.2'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = mod_id
+}
+
+// Mojang ships Java 17 to end users in 1.18+, so your mod should target Java 17.
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+println "Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}"
+
+// ===================================================================================
+// КОНФІГУРАЦІЯ MINECRAFT/FORGE
+// ===================================================================================
+minecraft {
+    // Використовує властивості, визначені вище в ext {}
+    mappings channel: mapping_channel, version: mapping_version
+
+    copyIdeResources = true
+
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            property 'forge.logging.markers', 'REGISTRIES'
+            property 'forge.logging.console.level', 'debug'
+
+            mods {
+                "${mod_id}" {
+                    source sourceSets.main
+                }
+            }
+        }
+
+        client {
+            property 'forge.enabledGameTestNamespaces', mod_id
+        }
+
+        server {
+            property 'forge.enabledGameTestNamespaces', mod_id
+            args '--nogui'
+        }
+
+        gameTestServer {
+            property 'forge.enabledGameTestNamespaces', mod_id
+        }
+
+        data {
+            workingDirectory project.file('run-data')
+            args '--mod', mod_id, '--all', '--output', file('src/generated/resources/'), '--existing', file('src/main/resources/')
+        }
+    }
+}
+
+sourceSets.main.resources { srcDir 'src/generated/resources' }
+
+repositories {
+    mavenCentral()
+}
+
+// ===================================================================================
+// ЗАЛЕЖНОСТІ (DEPENDENCIES)
+// ===================================================================================
+dependencies {
+    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
+
+    // ➡️ jSerialComm: Для компіляції та роботи в середовищі розробки
+    implementation 'com.fazecast:jSerialComm:2.11.4'
+
+    // ➡️ jSerialComm: Для включення в фінальний JAR за допомогою Shadow
+    shadow 'com.fazecast:jSerialComm:2.11.4'
+}
+
+// ===================================================================================
+// ОБРОБКА РЕСУРСІВ (PROCESS RESOURCES)
+// ===================================================================================
+tasks.named('processResources', ProcessResources).configure {
+    var replaceProperties = [
+            minecraft_version: minecraft_version, minecraft_version_range: minecraft_version_range,
+            forge_version: forge_version, forge_version_range: forge_version_range,
+            loader_version_range: loader_version_range,
+            mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
+            mod_authors: mod_authors, mod_description: mod_description,
+    ]
+    inputs.properties replaceProperties
+
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties + [project: project]
+    }
+}
+
+// ===================================================================================
+// КОНФІГУРАЦІЯ SHADOW JAR (СТВОРЕННЯ FAT JAR)
+// ===================================================================================
+shadowJar {
+    // Встановлюємо, що тіньовий JAR буде фінальним JAR-файлом (без класифікатора)
+    archiveClassifier.set('')
+
+    // Вказуємо, що потрібно включати лише залежності, оголошені як 'shadow'
+    configurations = [project.configurations.shadow]
+
+    // ⚠️ КРИТИЧНО ВАЖЛИВО: Релокація пакетів jSerialComm
+    // Це запобігає конфліктам, якщо інший мод також використовує цю бібліотеку.
+    relocate 'com.fazecast.jserialcomm', "${mod_group_id}.jserialcomm.relocated"
+}
+
+// ===================================================================================
+// КОНФІГУРАЦІЯ JAR ТА REOBFUSCATION
+// ===================================================================================
+tasks.named('jar', Jar).configure {
+    // Гарантує, що 'shadowJar' виконається першим
+    dependsOn 'shadowJar'
+
+    manifest {
+        attributes([
+                'Specification-Title'     : mod_id,
+                'Specification-Vendor'    : mod_authors,
+                'Specification-Version'   : '1',
+                'Implementation-Title'    : project.name,
+                'Implementation-Version'  : project.jar.archiveVersion,
+                'Implementation-Vendor'   : mod_authors,
+                'Implementation-Timestamp': new Date().format("yyyy-MM-dd'T'HH:mm:ssZ")
+        ])
+    }
+
+    // Реобфускація (Forge) буде застосована до 'shadowJar', оскільки він має пустий класифікатор
+    finalizedBy 'reobfJar'
+}
+
+// ===================================================================================
+// ПУБЛІКАЦІЯ ТА КОМПІЛЯЦІЯ
+// ===================================================================================
+publishing {
+    publications {
+        register('mavenJava', MavenPublication) {
+            artifact jar
+        }
+    }
+    repositories {
+        maven {
+            url "file://${project.projectDir}/mcmodsrepo"
+        }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
