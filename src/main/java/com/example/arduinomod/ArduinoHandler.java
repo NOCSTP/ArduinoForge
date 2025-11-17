@@ -5,35 +5,37 @@ import com.fazecast.jSerialComm.SerialPort;
 import java.io.OutputStream;
 
 public class ArduinoHandler {
-    private static SerialPort port;
-    private static OutputStream output;
-    private static boolean isConnected = false;
+    private static volatile SerialPort port;
+    private static volatile OutputStream output;
+    private static volatile boolean isConnected = false;
 
     // Метод ініціалізації (викликаємо при запуску)
     public static void init() {
         if (!ArduinoConfig.ENABLED.get()) return;
 
-        String portName = ArduinoConfig.PORT_NAME.get();
+        new Thread(() -> {
+            String portName = ArduinoConfig.PORT_NAME.get();
 
-        try {
-            port = SerialPort.getCommPort(portName);
-            port.setComPortParameters(9600, 8, 1, 0);
-            // Важливо: ставимо таймаут, щоб гра не зависла, якщо Arduino не відповідає
-            port.setComPortTimeouts(SerialPort.TIMEOUT_WRITE_BLOCKING, 100, 0);
+            try {
+                port = SerialPort.getCommPort(portName);
+                port.setComPortParameters(9600, 8, 1, 0);
+                // Важливо: ставимо таймаут, щоб гра не зависла, якщо Arduino не відповідає
+                port.setComPortTimeouts(SerialPort.TIMEOUT_WRITE_BLOCKING, 100, 0);
 
-            if (port.openPort()) {
-                output = port.getOutputStream();
-                isConnected = true;
-                System.out.println("[ArduinoMod] Успішно підключено до " + portName);
+                if (port.openPort()) {
+                    output = port.getOutputStream();
+                    isConnected = true;
+                    System.out.println("[ArduinoMod] Успішно підключено до " + portName);
 
-                // Блимнемо при старті, щоб показати готовність
-                sendSignal('S'); // S - Start
-            } else {
-                System.err.println("[ArduinoMod] Не вдалося відкрити порт " + portName + ". Перевірте конфіг.");
+                    // Блимнемо при старті, щоб показати готовність
+                    sendSignal('S'); // S - Start
+                } else {
+                    System.err.println("[ArduinoMod] Не вдалося відкрити порт " + portName + ". Перевірте конфіг.");
+                }
+            } catch (Exception e) {
+                System.err.println("[ArduinoMod] Помилка підключення: " + e.getMessage());
             }
-        } catch (Exception e) {
-            System.err.println("[ArduinoMod] Помилка підключення: " + e.getMessage());
-        }
+        }).start();
     }
 
     // Метод відправки сигналу
